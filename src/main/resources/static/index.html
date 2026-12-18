@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ClipVault - Video Upload Studio</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <span class="brand-badge">CV</span>
+            <div>
+                <h1>ClipVault</h1>
+                <p>Local Java Video Upload &amp; Streaming</p>
+            </div>
+        </div>
+        <div class="stats" id="videoCount">0 videos</div>
+    </header>
+
+    <main class="container">
+        <section class="upload-card" id="dropZone">
+            <form id="uploadForm">
+                <label for="videoFile" class="file-picker">
+                    <span class="picker-title">Choose a video file or drag and drop</span>
+                    <span class="picker-sub">MP4, WebM, OGG up to 250MB</span>
+                    <input type="file" id="videoFile" accept="video/*" required>
+                </label>
+                <div class="selected-file" id="selectedFile">No file selected</div>
+                <button type="submit" id="uploadBtn">Upload Video</button>
+            </form>
+            <div class="progress-wrap" id="progressWrap" hidden>
+                <div class="progress-bar" id="progressBar"></div>
+            </div>
+            <div class="status" id="statusMessage"></div>
+        </section>
+
+        <section class="gallery-section">
+            <div class="section-head">
+                <h2>Uploaded Videos</h2>
+                <button type="button" class="ghost-btn" id="refreshBtn">Refresh</button>
+            </div>
+            <div class="video-grid" id="videoGrid"></div>
+        </section>
+    </main>
+
+    <div class="modal" id="playerModal" hidden>
+        <div class="modal-backdrop" id="modalBackdrop"></div>
+        <div class="modal-panel">
+            <div class="modal-head">
+                <h3 id="modalTitle">Video Player</h3>
+                <button type="button" class="close-btn" id="closeModal">Close</button>
+            </div>
+            <video id="modalVideo" controls autoplay preload="metadata"></video>
+        </div>
+    </div>
+
+    <script>
+        const uploadForm = document.getElementById("uploadForm");
+        const videoFile = document.getElementById("videoFile");
+        const selectedFile = document.getElementById("selectedFile");
+        const uploadBtn = document.getElementById("uploadBtn");
+        const progressWrap = document.getElementById("progressWrap");
+        const progressBar = document.getElementById("progressBar");
+        const statusMessage = document.getElementById("statusMessage");
+        const videoGrid = document.getElementById("videoGrid");
+        const videoCount = document.getElementById("videoCount");
+        const refreshBtn = document.getElementById("refreshBtn");
+        const dropZone = document.getElementById("dropZone");
+
+        const playerModal = document.getElementById("playerModal");
+        const modalBackdrop = document.getElementById("modalBackdrop");
+        const closeModal = document.getElementById("closeModal");
+        const modalTitle = document.getElementById("modalTitle");
+        const modalVideo = document.getElementById("modalVideo");
+
+        function formatDisplayName(storedName) {
+            const idx = storedName.indexOf("_");
+            return idx > 0 ? storedName.substring(idx + 1) : storedName;
+        }
+
+        function setStatus(message, type = "") {
+            statusMessage.textContent = message;
+            statusMessage.className = "status " + type;
+        }
+
+        videoFile.addEventListener("change", () => {
+            const file = videoFile.files[0];
+            selectedFile.textContent = file
+                ? ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)
+                : "No file selected";
+        });
+        ["dragenter", "dragover"].forEach(evt => {
+            dropZone.addEventListener(evt, e => {
+                e.preventDefault();
+                dropZone.classList.add("drag-over");
+            });
+        });
+
+        ["dragleave", "drop"].forEach(evt => {
+            dropZone.addEventListener(evt, e => {
+                e.preventDefault();
+                dropZone.classList.remove("drag-over");
+            });
+        });
+
+        dropZone.addEventListener("drop", e => {
+            const files = e.dataTransfer.files;
+            if (files && files.length > 0) {
+                videoFile.files = files;
+                videoFile.dispatchEvent(new Event("change"));
+            }
+        });
+
+        async function loadVideos() {
+            const res = await fetch("/api/videos");
+            const files = await res.json();
+
+            videoCount.textContent = ${files.length} ${files.length === 1 ? "video" : "videos"};
+            videoGrid.innerHTML = "";
+
+            if (!files.length) {
+                videoGrid.innerHTML = <div class="empty-state">No videos uploaded yet.</div>;
+                return;
+            }
+
+            for (const fileName of files) {
+                const displayName = formatDisplayName(fileName);
+                const card = document.createElement("article");
+                card.className = "video-card";
+
+                const video = document.createElement("video");
+                video.src = /api/videos/${encodeURIComponent(fileName)};
+                video.preload = "metadata";
+                video.muted = true;
+                video.addEventListener("click", () => openPlayer(fileName, displayName));
+
+                const body = document.createElement("div");
+                body.className = "card-body";
+
+                const title = document.createElement("div");
+                title.className = "video-title";
+                title.textContent = displayName;
+                title.title = displayName;
+
+                const actions = document.createElement("div");
+                actions.className = "card-actions";
+
+                const watchBtn = document.createElement("button");
+                watchBtn.type = "button";
+                watchBtn.className = "small-btn";
+                watchBtn.textContent = "Watch";
+                watchBtn.addEventListener("click", () => openPlayer(fileName, displayName));
+
+                const delBtn = document.createElement("button");
+                delBtn.type = "button";
+                delBtn.className = "small-btn danger";
+                delBtn.textContent = "Delete";
+                delBtn.addEventListener("click", () => deleteVideo(fileName));
+
+                actions.append(watchBtn, delBtn);
+                body.append(title, actions);
+                card.append(video, body);
+                videoGrid.appendChild(card);
+            }
+        }
+
+        function openPlayer(fileName, displayName) {
+            modalTitle.textContent = displayName;
+            modalVideo.src = /api/videos/${encodeURIComponent(fileName)};
+            playerModal.hidden = false;
+            modalVideo.play().catch(() => {});
+        }
+
+        function closePlayer() {
+            modalVideo.pause();
+            modalVideo.removeAttribute("src");
+            modalVideo.load();
+            playerModal.hidden = true;
+        }
+
+        async function deleteVideo(fileName) {
+            const res = await fetch(/api/videos/${encodeURIComponent(fileName)}, {
+                method: "DELETE"
+            });
+            if (res.ok) {
+                setStatus("Video deleted.", "ok");
+                loadVideos();
+            } else {
+                setStatus("Failed to delete video.", "err");
+            }
+        }
+
+        uploadForm.addEventListener("submit", e => {
+            e.preventDefault();
+            const file = videoFile.files[0];
+            if (!file) return;
+
+            const formData = new FormData();
+            formData.append("file", file);
+            const xhr = new XMLHttpRequest();
+            xhr.open("POST", "/api/videos/upload");
+
+            uploadBtn.disabled = true;
+            progressWrap.hidden = false;
+            progressBar.style.width = "0%";
+            setStatus("Uploading...", "info");
+
+            xhr.upload.onprogress = event => {
+                if (event.lengthComputable) {
+                    const pct = Math.round((event.loaded / event.total) * 100);
+                    progressBar.style.width = pct + "%";
+                    setStatus(Uploading... ${pct}%, "info");
+                }
+            };
+
+            xhr.onload = () => {
+                uploadBtn.disabled = false;
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    setStatus("Upload complete.", "ok");
+                    uploadForm.reset();
+                    selectedFile.textContent = "No file selected";
+                    loadVideos();
+                } else {
+                    let msg = "Upload failed.";
+                    try {
+                        msg = JSON.parse(xhr.responseText).error || msg;
+                    } catch (_) {}
+                    setStatus(msg, "err");
+                }
+                setTimeout(() => {
+                    progressWrap.hidden = true;
+                    progressBar.style.width = "0%";
+                }, 1200);
+            };
+
+            xhr.onerror = () => {
+                uploadBtn.disabled = false;
+                setStatus("Network error during upload.", "err");
+            };
+
+            xhr.send(formData);
+        });
+
+        refreshBtn.addEventListener("click", loadVideos);
+        closeModal.addEventListener("click", closePlayer);
+        modalBackdrop.addEventListener("click", closePlayer);
+        document.addEventListener("keydown", e => {
+            if (e.key === "Escape" && !playerModal.hidden) closePlayer();
+        });
+
+        loadVideos();
+    </script>
+</body>
+</html>
